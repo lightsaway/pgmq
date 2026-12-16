@@ -1,0 +1,67 @@
+
+first|10|0.1055|0.13
+1
+2
+3
+4
+5
+6
+7
+8
+psql:/tmp/test/manual/sql/read_stale_stats.sql:83: LOG:  duration: 0.161 ms  plan:
+Query Text: 
+        WITH cte AS
+        (
+            SELECT msg_id
+            FROM pgmq.q_bench_stale_201
+            -- Check the vt index once. Keep the ordered claim independent
+            -- of how many visible rows the planner expects.
+            WHERE EXISTS (SELECT 1 FROM pgmq.q_bench_stale_201 WHERE vt <= $2)
+              AND vt <= clock_timestamp() AND CASE
+                WHEN '{}' != '{}'::jsonb THEN (message @> '{}')::integer
+                ELSE 1
+            END = 1
+            ORDER BY msg_id ASC
+            LIMIT $1
+            FOR UPDATE SKIP LOCKED
+        )
+        UPDATE pgmq.q_bench_stale_201 m
+        SET
+            last_read_at = clock_timestamp(),
+            vt = clock_timestamp() + '00:00:30',
+            read_ct = read_ct + 1
+        FROM cte
+        WHERE m.msg_id = cte.msg_id
+        RETURNING m.msg_id, m.read_ct, m.enqueued_at, m.last_read_at, m.vt, m.message, m.headers;
+        
+Query Parameters: $1 = '8', $2 = '2026-12-16 20:56:27.257003+00'
+Update on q_bench_stale_201 m  (cost=3.25..24.21 rows=8 width=58) (actual rows=8 loops=1)
+  Buffers: shared hit=163
+  CTE cte
+    ->  Limit  (cost=1.97..2.83 rows=8 width=14) (actual rows=8 loops=1)
+          Buffers: shared hit=31
+          InitPlan 1
+            ->  Index Only Scan using q_bench_stale_201_vt_idx on q_bench_stale_201  (cost=0.42..1.54 rows=1 width=0) (actual rows=1 loops=1)
+                  Index Cond: (vt <= '2026-12-16 20:56:27.257003+00'::timestamp with time zone)
+                  Heap Fetches: 1
+                  Buffers: shared hit=5
+          ->  LockRows  (cost=0.42..35821.18 rows=333309 width=14) (actual rows=8 loops=1)
+                Buffers: shared hit=31
+                ->  Result  (cost=0.42..32488.09 rows=333309 width=14) (actual rows=8 loops=1)
+                      One-Time Filter: (InitPlan 1).col1
+                      Buffers: shared hit=23
+                      ->  Index Scan using q_bench_stale_201_pkey on q_bench_stale_201 q_bench_stale_201_1  (cost=0.42..32488.09 rows=333309 width=14) (actual rows=8 loops=1)
+                            Filter: (vt <= clock_timestamp())
+                            Buffers: shared hit=18
+  ->  Nested Loop  (cost=0.42..21.38 rows=8 width=58) (actual rows=8 loops=1)
+        Buffers: shared hit=76
+        ->  CTE Scan on cte  (cost=0.00..0.16 rows=8 width=40) (actual rows=8 loops=1)
+              Buffers: shared hit=31
+        ->  Index Scan using q_bench_stale_201_pkey on q_bench_stale_201 m  (cost=0.42..2.64 rows=1 width=18) (actual rows=1 loops=8)
+              Index Cond: (msg_id = cte.msg_id)
+              Buffers: shared hit=39
+psql:/tmp/test/manual/sql/read_stale_stats.sql:83: LOG:  duration: 0.605 ms  plan:
+Query Text: SELECT msg_id FROM pgmq.read('bench_stale_201', 30, 8);
+Function Scan on read  (cost=0.25..10.25 rows=1000 width=8) (actual rows=8 loops=1)
+  Buffers: shared hit=182
+t

@@ -1,0 +1,57 @@
+
+last|10|75.637|77.587
+900001
+900002
+900003
+900004
+900005
+900006
+900007
+900008
+psql:/tmp/test/manual/sql/read_stale_stats.sql:83: LOG:  duration: 95.474 ms  plan:
+Query Text: 
+        WITH cte AS
+        (
+            SELECT msg_id
+            FROM pgmq.q_bench_stale_276
+            WHERE vt <= clock_timestamp() AND CASE
+                WHEN '{}' != '{}'::jsonb THEN (message @> '{}')::integer
+                ELSE 1
+            END = 1
+            ORDER BY msg_id ASC
+            LIMIT $1
+            FOR UPDATE SKIP LOCKED
+        )
+        UPDATE pgmq.q_bench_stale_276 m
+        SET
+            last_read_at = clock_timestamp(),
+            vt = clock_timestamp() + '00:00:30',
+            read_ct = read_ct + 1
+        FROM cte
+        WHERE m.msg_id = cte.msg_id
+        RETURNING m.msg_id, m.read_ct, m.enqueued_at, m.last_read_at, m.vt, m.message, m.headers;
+        
+Query Parameters: $1 = '8'
+Update on q_bench_stale_276 m  (cost=1.71..22.66 rows=8 width=58) (actual rows=8 loops=1)
+  Buffers: shared hit=10113
+  CTE cte
+    ->  Limit  (cost=0.42..1.28 rows=8 width=14) (actual rows=8 loops=1)
+          Buffers: shared hit=9986
+          ->  LockRows  (cost=0.42..35818.97 rows=333309 width=14) (actual rows=8 loops=1)
+                Buffers: shared hit=9986
+                ->  Index Scan using q_bench_stale_276_pkey on q_bench_stale_276  (cost=0.42..32485.88 rows=333309 width=14) (actual rows=8 loops=1)
+                      Filter: (vt <= clock_timestamp())
+                      Rows Removed by Filter: 900000
+                      Buffers: shared hit=9978
+  ->  Nested Loop  (cost=0.42..21.38 rows=8 width=58) (actual rows=8 loops=1)
+        Buffers: shared hit=10033
+        ->  CTE Scan on cte  (cost=0.00..0.16 rows=8 width=40) (actual rows=8 loops=1)
+              Buffers: shared hit=9986
+        ->  Index Scan using q_bench_stale_276_pkey on q_bench_stale_276 m  (cost=0.42..2.64 rows=1 width=18) (actual rows=1 loops=8)
+              Index Cond: (msg_id = cte.msg_id)
+              Buffers: shared hit=40
+psql:/tmp/test/manual/sql/read_stale_stats.sql:83: LOG:  duration: 95.837 ms  plan:
+Query Text: SELECT msg_id FROM pgmq.read('bench_stale_276', 30, 8);
+Function Scan on read  (cost=0.25..10.25 rows=1000 width=8) (actual rows=8 loops=1)
+  Buffers: shared hit=10126
+t
